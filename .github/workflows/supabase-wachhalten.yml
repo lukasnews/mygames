@@ -1,14 +1,14 @@
 # Hält das kostenlose Supabase-Projekt aktiv.
-# Supabase pausiert Gratis-Projekte nach etwa einer Woche ohne Zugriffe.
-# Diese Aufgabe fragt alle zwei Tage einmal die Datenbank ab (ohne Anmeldung –
-# die Zugriffsregeln liefern dabei nur eine leere Liste, es werden keine Daten gelesen).
+# Supabase pausiert Gratis-Projekte, wenn eine Woche lang zu wenig Datenbank-Aktivität da ist.
+# Diese Aufgabe schreibt täglich ein „Lebenszeichen“ in die Datenbank (supabase/lebenszeichen.sql)
+# und liest einmal die Tabelle der Spieleliste (ohne Anmeldung: leere Liste, keine Daten).
 
 name: Supabase wach halten
 
 on:
   schedule:
-    - cron: '23 5 */2 * *'   # alle 2 Tage um 05:23 UTC
-  workflow_dispatch:          # zum Testen: Actions → „Supabase wach halten“ → Run workflow
+    - cron: '23 5 * * *'   # täglich um 05:23 UTC (GitHub startet geplante Läufe oft etwas später)
+  workflow_dispatch:        # zum Testen: Actions → „Supabase wach halten“ → Run workflow
 
 permissions:
   actions: write   # um diese Aufgabe aktiv zu halten (siehe letzter Schritt)
@@ -23,18 +23,31 @@ jobs:
       SUPABASE_URL: https://hxstggbkslefostpxylx.supabase.co
       SUPABASE_KEY: sb_publishable_go8VuTL91IRl12sEar1jfw_ZM7-S4d-
     steps:
-      - name: Datenbank anfragen
+      - name: Lebenszeichen schreiben
         run: |
           for versuch in 1 2 3; do
-            status=$(curl -s -o antwort.txt -w '%{http_code}' \
-              "$SUPABASE_URL/rest/v1/spielelisten?select=user_id&limit=1" \
-              -H "apikey: $SUPABASE_KEY" -H "Authorization: Bearer $SUPABASE_KEY")
+            status=$(curl -s -o antwort.txt -w '%{http_code}' -X POST \
+              "$SUPABASE_URL/rest/v1/rpc/lebenszeichen" \
+              -H "apikey: $SUPABASE_KEY" -H "Authorization: Bearer $SUPABASE_KEY" \
+              -H "Content-Type: application/json" -d '{}')
             echo "Versuch $versuch: HTTP $status – $(head -c 200 antwort.txt)"
             if [ "$status" = "200" ]; then exit 0; fi
+            if [ "$status" = "404" ]; then
+              echo "::warning::Die Funktion lebenszeichen() fehlt noch. Bitte supabase/lebenszeichen.sql im Supabase SQL Editor ausführen."
+              exit 0
+            fi
             sleep 20
           done
-          echo "::error::Supabase antwortet nicht mit 200. Ist das Projekt pausiert? Im Supabase-Dashboard auf „Restore“ klicken."
+          echo "::error::Supabase antwortet nicht. Ist das Projekt pausiert? Im Supabase-Dashboard auf „Restore“ klicken."
           exit 1
+
+      - name: Spieleliste anfragen
+        run: |
+          status=$(curl -s -o antwort.txt -w '%{http_code}' \
+            "$SUPABASE_URL/rest/v1/spielelisten?select=user_id&limit=1" \
+            -H "apikey: $SUPABASE_KEY" -H "Authorization: Bearer $SUPABASE_KEY")
+          echo "HTTP $status – $(head -c 200 antwort.txt)"
+          [ "$status" = "200" ]
 
       # GitHub schaltet geplante Aufgaben in Repos ohne Änderungen nach 60 Tagen ab.
       # Das erneute Aktivieren über die API setzt diese Frist zurück.
